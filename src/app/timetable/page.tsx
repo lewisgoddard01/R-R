@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Rule } from "@/components/rule";
 import { TodayMarker } from "@/components/today-marker";
-import { classShort } from "@/lib/class-info";
 import { createClient } from "@/lib/supabase/server";
 import { ukParts } from "@/lib/uk-time";
 
@@ -66,10 +65,6 @@ export default async function Timetable() {
     });
   }
 
-  // Admin-authored overviews win; anything not set in the admin falls back to
-  // the built-in copy so a slot is never left without an explanation.
-  const overview = (name: string, short: string | null) => short ?? classShort(name);
-
   return (
     <section className="sec page-head">
       <div className="wrap">
@@ -100,9 +95,9 @@ export default async function Timetable() {
                       <time>{time}</time>
                       <b>{name}</b>
                       {s.instructor && <span>with {s.instructor}</span>}
-                      {overview(name, s.classes?.short_description ?? null) && (
+                      {s.classes?.short_description && (
                         <small className="tt-slot__desc">
-                          {overview(name, s.classes?.short_description ?? null)}
+                          {s.classes?.short_description}
                         </small>
                       )}
                     </Link>

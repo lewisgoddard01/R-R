@@ -1,15 +1,21 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/logo-mark";
 import { Rule, Leaf } from "@/components/rule";
+import { createClient } from "@/lib/supabase/server";
 
-const PREVIEW = [
-  { name: "Revive & Reform", tag: "Energetic", meta: "Full body" },
-  { name: "Revive Foundations", tag: "Beginner", meta: "Start here" },
-  { name: "Revive Slow Flow", tag: "Mindful", meta: "Slow & precise" },
-  { name: "Reform Power", tag: "Strength", meta: "Faster paced" },
-];
+export default async function Home() {
+  const supabase = await createClient();
+  const { data: classes } = await supabase
+    .from("classes")
+    .select("name, category, duration_min")
+    .eq("active", true)
+    .order("name", { ascending: true });
+  const preview = (classes ?? []).map((c) => ({
+    name: c.name,
+    tag: c.category || "",
+    meta: c.duration_min ? `${c.duration_min} min` : "",
+  }));
 
-export default function Home() {
   return (
     <>
       {/* HERO / WELCOME */}
@@ -75,7 +81,7 @@ export default function Home() {
           </h2>
           <Rule />
           <div className="clist">
-            {PREVIEW.map((c) => (
+            {preview.map((c) => (
               <Link className="crow" href="/classes" key={c.name} data-reveal>
                 <span className="crow__name">{c.name}</span>
                 <span className="crow__tag">{c.tag}</span>

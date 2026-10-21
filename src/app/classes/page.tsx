@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Rule } from "@/components/rule";
-import { CLASSES } from "@/lib/class-info";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -11,8 +10,7 @@ export const metadata: Metadata = {
 };
 
 export default async function Classes() {
-  // Admin-authored classes win; anything the admin hasn't touched yet falls
-  // back to the built-in copy so this page is never left half-empty.
+  // Exactly the classes switched on in Admin → Classes & sessions.
   const supabase = await createClient();
   const { data: dbClasses } = await supabase
     .from("classes")
@@ -20,17 +18,11 @@ export default async function Classes() {
     .eq("active", true)
     .order("name", { ascending: true });
 
-  const dbByName = new Map((dbClasses ?? []).map((c) => [c.name, c]));
-  const staticOnly = CLASSES.filter((c) => !dbByName.has(c.name));
-
-  const classes = [
-    ...(dbClasses ?? []).map((c) => ({
-      name: c.name,
-      tag: c.category || "",
-      body: c.description || "",
-    })),
-    ...staticOnly.map((c) => ({ name: c.name, tag: c.tag, body: c.body })),
-  ];
+  const classes = (dbClasses ?? []).map((c) => ({
+    name: c.name,
+    tag: c.category || "",
+    body: c.description || "",
+  }));
 
   return (
     <section className="sec page-head">
