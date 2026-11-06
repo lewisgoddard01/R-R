@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { requestPasswordResetAction } from "./actions";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,7 +14,9 @@ export default function LoginPage() {
   // ever being used as an open redirect via a crafted login link.
   const next = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/account";
   const supabase = createClient();
-  const [mode, setMode] = useState<"login" | "signup" | "forgot">("login");
+  const [mode, setMode] = useState<"login" | "signup" | "forgot">(
+    searchParams.get("mode") === "forgot" ? "forgot" : "login"
+  );
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -45,15 +48,15 @@ export default function LoginPage() {
     setNeedsConfirm(false);
 
     if (mode === "forgot") {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`,
-      });
+      const { error } = await requestPasswordResetAction(email);
       if (error) {
-        setMsg(error.message);
+        setMsg(error);
         setBusy(false);
         return;
       }
-      setMsg("If an account exists for that email, we've sent a password reset link.");
+      setMsg(
+        `If there's an account for ${email}, we've emailed it a link to set a new password. It can take a couple of minutes — check your junk or spam folder too.`
+      );
       setBusy(false);
       return;
     }

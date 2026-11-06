@@ -9,6 +9,7 @@ import { sendEmail, ADMIN_EMAIL } from "@/lib/email";
 import { ukWallTimeToUTC } from "@/lib/uk-time";
 import { PACK_VALIDITY_DAYS } from "@/lib/packs";
 import { OFFER_SECTIONS } from "@/lib/offers";
+import { sendPasswordResetEmail } from "@/lib/password-reset";
 import { notifyWaitlistOfOpening } from "@/lib/waitlist";
 
 async function requireAdmin() {
@@ -81,10 +82,7 @@ export async function sendPasswordResetAction(userId: string) {
   const { data: userRes } = await admin.auth.admin.getUserById(userId);
   const email = userRes?.user?.email;
   if (!email) return { error: "No email address on file for this customer." };
-  const { error } = await admin.auth.resetPasswordForEmail(email, {
-    redirectTo: "https://reviveandreform.co.uk/reset-password",
-  });
-  return { error: error?.message };
+  return sendPasswordResetEmail(email);
 }
 
 // ── Class credits ────────────────────────────────────────────────────
