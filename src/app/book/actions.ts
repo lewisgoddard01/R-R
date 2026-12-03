@@ -10,6 +10,7 @@ import { notifyWaitlistOfOpening } from "@/lib/waitlist";
 import { sendBookingConfirmationEmail, sendCancellationEmails } from "@/lib/booking-email";
 import { PACK_VALIDITY_DAYS } from "@/lib/packs";
 import { isOnSale } from "@/lib/offers";
+import { LIVE_STATUSES } from "@/lib/memberships";
 import { bookingsAreOpen, BOOKINGS_OPEN_AT_LABEL } from "@/lib/booking-window";
 
 // This is the "Join the waitlist" button — only ever shown when a class
@@ -249,6 +250,73 @@ export async function claimWaitlistSpotAction(bookingId: string) {
   });
 }
 
+// Starts a monthly membership. Stripe bills on the same day each month from
+// joining; the plan's terms are stored on the subscription so editing the
+// plan later doesn't change what this member signed up to.
+export async function createMembershipCheckoutAction(planId: string) {
+  if (!bookingsAreOpen()) {
+    redirect(`/pricing?error=${encodeURIComponent(`Bookings open on ${BOOKINGS_OPEN_AT_LABEL} — check back soon!`)}`);
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login?next=/pricing");
+
+  const { data: plan } = await supabase
+    .from("membership_plans")
+    .select("id, name, price_pence, credits_per_month, min_months, allow_extras, active")
+    .eq("id", planId)
+    .maybeSingle();
+  if (!plan || !plan.active) {
+    redirect(`/pricing?error=${encodeURIComponent("Sorry, that membership isn't available right now.")}`);
+  }
+
+  const { data: memberships } = await supabase
+    .from("memberships")
+    .select("status, stripe_customer_id")
+    .eq("user_id", user.id)
+    .order("created_at", { ascending: false });
+  if ((memberships ?? []).some((m) => LIVE_STATUSES.includes(m.status))) {
+    redirect(`/account?error=${encodeURIComponent("You already have a membership — you can manage it here.")}`);
+  }
+  const returningCustomer = (memberships ?? []).find((m) => m.stripe_customer_id)?.stripe_customer_id;
+
+  const origin = (await headers()).get("origin") ?? "https://reviveandreform.co.uk";
+
+  const checkoutSession = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    line_items: [
+      {
+        price_data: {
+          currency: "gbp",
+          product_data: { name: `${plan.name} membership` },
+          unit_amount: plan.price_pence,
+          recurring: { interval: "month" },
+        },
+        quantity: 1,
+      },
+    ],
+    ...(returningCustomer ? { customer: returningCustomer } : { customer_email: user.email ?? undefined }),
+    subscription_data: {
+      metadata: {
+        user_id: user.id,
+        plan_id: plan.id,
+        plan_name: plan.name,
+        price_pence: String(plan.price_pence),
+        credits_per_month: String(plan.credits_per_month),
+        min_months: String(plan.min_months),
+        allow_extras: String(plan.allow_extras),
+      },
+    },
+    success_url: `${origin}/account?joined=1`,
+    cancel_url: `${origin}/pricing?packCancelled=1`,
+  });
+
+  redirect(checkoutSession.url!);
+}
+
 // Buys an offer set up in Admin → Pricing (welcome offer, bundle or deal).
 // What's paid for (credits, validity, class) is fixed into the Stripe metadata
 // now, so a later edit to the offer can't change what this customer receives.
@@ -270,6 +338,20 @@ export async function createItemCheckoutAction(itemId: string) {
     .maybeSingle();
   if (!item || !isOnSale(item) || !item.price_pence || !item.credits) {
     redirect(`/pricing?error=${encodeURIComponent("Sorry, that's not available to buy right now.")}`);
+  }
+
+  const { data: noExtras } = await supabase
+    .from("memberships")
+    .select("plan_name")
+    .eq("user_id", user.id)
+    .in("status", LIVE_STATUSES)
+    .eq("allow_extras", false)
+    .limit(1)
+    .maybeSingle();
+  if (noExtras) {
+    redirect(
+      `/pricing?error=${encodeURIComponent(`Your ${noExtras.plan_name} membership covers your classes — extra bundles and offers aren't available on it.`)}`
+    );
   }
 
   if (item.one_per_customer) {

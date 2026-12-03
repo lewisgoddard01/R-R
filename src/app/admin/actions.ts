@@ -10,6 +10,7 @@ import { ukWallTimeToUTC } from "@/lib/uk-time";
 import { PACK_VALIDITY_DAYS } from "@/lib/packs";
 import { OFFER_SECTIONS } from "@/lib/offers";
 import { sendPasswordResetEmail } from "@/lib/password-reset";
+import { MEMBERSHIP_COLUMNS, requestCancel, undoCancel, type Membership } from "@/lib/memberships";
 import { notifyWaitlistOfOpening } from "@/lib/waitlist";
 
 async function requireAdmin() {
@@ -184,6 +185,102 @@ export async function creditCancelledBookingAction(bookingId: string) {
 
   revalidatePath("/admin");
   revalidatePath(`/admin/customers/${claimed.user_id}`);
+  return { error: undefined };
+}
+
+// ── Membership plans ─────────────────────────────────────────────────
+function planFields(formData: FormData) {
+  return {
+    name: str(formData.get("name")),
+    subtitle: str(formData.get("subtitle")) || null,
+    price_pence: Math.round(num(formData.get("price"), 0) * 100),
+    credits_per_month: Math.round(num(formData.get("credits_per_month"), 0)),
+    min_months: Math.max(0, Math.round(num(formData.get("min_months"), 0))),
+    allow_extras: formData.get("allow_extras") === "on",
+    sort_order: num(formData.get("sort_order"), 0),
+  };
+}
+
+function checkPlan(f: ReturnType<typeof planFields>) {
+  if (!f.name) return "Give the plan a name.";
+  if (f.price_pence <= 0) return "Enter the monthly price in £.";
+  if (f.credits_per_month <= 0) return "Enter how many class credits members get each month.";
+  return undefined;
+}
+
+function revalidateMemberships() {
+  revalidatePath("/admin/memberships");
+  revalidatePath("/pricing");
+}
+
+export async function createPlanAction(formData: FormData) {
+  const supabase = await requireAdmin();
+  const fields = planFields(formData);
+  const invalid = checkPlan(fields);
+  if (invalid) return { error: invalid };
+  const { error } = await supabase.from("membership_plans").insert({ ...fields, active: true });
+  revalidateMemberships();
+  return { error: error?.message };
+}
+
+export async function updatePlanAction(planId: string, formData: FormData) {
+  const supabase = await requireAdmin();
+  const fields = planFields(formData);
+  const invalid = checkPlan(fields);
+  if (invalid) return { error: invalid };
+  const { error } = await supabase.from("membership_plans").update(fields).eq("id", planId);
+  revalidateMemberships();
+  return { error: error?.message };
+}
+
+export async function setPlanActiveAction(planId: string, active: boolean) {
+  const supabase = await requireAdmin();
+  const { error } = await supabase.from("membership_plans").update({ active }).eq("id", planId);
+  revalidateMemberships();
+  return { error: error?.message };
+}
+
+export async function deletePlanAction(planId: string) {
+  const supabase = await requireAdmin();
+  const { error } = await supabase.from("membership_plans").delete().eq("id", planId);
+  revalidateMemberships();
+  return { error: error?.message };
+}
+
+async function memberById(membershipId: string) {
+  const { data } = await createAdminClient()
+    .from("memberships")
+    .select(MEMBERSHIP_COLUMNS)
+    .eq("id", membershipId)
+    .maybeSingle();
+  return data as Membership | null;
+}
+
+export async function adminCancelMembershipAction(membershipId: string, ignoreMinimum: boolean) {
+  await requireAdmin();
+  const m = await memberById(membershipId);
+  if (!m) return { error: "Membership not found." };
+  try {
+    await requestCancel(m, { ignoreMinimum });
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  revalidatePath(`/admin/customers/${m.user_id}`);
+  revalidateMemberships();
+  return { error: undefined };
+}
+
+export async function adminUndoCancelMembershipAction(membershipId: string) {
+  await requireAdmin();
+  const m = await memberById(membershipId);
+  if (!m) return { error: "Membership not found." };
+  try {
+    await undoCancel(m);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  revalidatePath(`/admin/customers/${m.user_id}`);
+  revalidateMemberships();
   return { error: undefined };
 }
 

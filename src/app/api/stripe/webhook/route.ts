@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { sendEmail, ADMIN_EMAIL } from "@/lib/email";
 import { notifyWaitlistOfOpening } from "@/lib/waitlist";
 import { findBundle, PACK_VALIDITY_DAYS } from "@/lib/packs";
+import { handleInvoicePaid, handleInvoiceFailed, handleSubscriptionChanged, syncMembership } from "@/lib/memberships";
 
 export async function POST(req: NextRequest) {
   const signature = req.headers.get("stripe-signature");
@@ -26,8 +27,29 @@ export async function POST(req: NextRequest) {
 
   const admin = createAdminClient();
 
+  // Memberships. Stripe retries on any 5xx, and every handler is safe to repeat.
+  if (event.type === "invoice.paid") {
+    await handleInvoicePaid(event.data.object as Stripe.Invoice);
+    return NextResponse.json({ received: true });
+  }
+  if (event.type === "invoice.payment_failed") {
+    await handleInvoiceFailed(event.data.object as Stripe.Invoice);
+    return NextResponse.json({ received: true });
+  }
+  if (event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted") {
+    await handleSubscriptionChanged(event.data.object as Stripe.Subscription, event.type === "customer.subscription.deleted");
+    return NextResponse.json({ received: true });
+  }
+
   if (event.type === "checkout.session.completed") {
     const session = event.data.object as Stripe.Checkout.Session;
+
+    if (session.mode === "subscription") {
+      if (session.subscription) {
+        await syncMembership(typeof session.subscription === "string" ? session.subscription : session.subscription.id);
+      }
+      return NextResponse.json({ received: true });
+    }
 
     const meta = session.metadata ?? {};
     if (meta.pricing_item_id && meta.user_id) {

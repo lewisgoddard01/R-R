@@ -3,14 +3,27 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { LogoutButton } from "@/components/logout-button";
 import { ConfirmButton } from "@/components/confirm-button";
-import { deleteAccountAction } from "@/app/account/actions";
+import {
+  deleteAccountAction,
+  cancelMyMembershipAction,
+  undoCancelMyMembershipAction,
+  updateMyCardAction,
+} from "@/app/account/actions";
+import {
+  LIVE_STATUSES,
+  MEMBERSHIP_COLUMNS,
+  expectedEnd,
+  monthsPaid,
+  ukDate,
+  type Membership,
+} from "@/lib/memberships";
 
 export default async function Account({
   searchParams,
 }: {
-  searchParams: Promise<{ packPurchased?: string }>;
+  searchParams: Promise<{ packPurchased?: string; joined?: string; membership?: string; error?: string }>;
 }) {
-  const { packPurchased } = await searchParams;
+  const { packPurchased, joined, membership: membershipMsg, error: errorMsg } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
@@ -42,9 +55,23 @@ export default async function Account({
   const firstName = (profile?.full_name || user.email || "").split(" ")[0];
   const waiverDone = Boolean(profile?.waiver_signed_at && profile?.health_completed_at && profile?.phone);
 
+  const { data: membershipRow } = await supabase
+    .from("memberships")
+    .select(MEMBERSHIP_COLUMNS)
+    .eq("user_id", user.id)
+    .in("status", LIVE_STATUSES)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const membership = membershipRow as Membership | null;
+  const paid = membership ? await monthsPaid(membership.id) : 0;
+  const endsOn = membership ? expectedEnd(membership, paid) : null;
+  const monthsToGo = membership ? Math.max(0, membership.min_months - paid) : 0;
+
   async function deleteAccount() {
     "use server";
-    await deleteAccountAction();
+    const result = await deleteAccountAction();
+    if (result?.error) redirect(`/account?error=${encodeURIComponent(result.error)}`);
   }
 
   return (
@@ -58,6 +85,87 @@ export default async function Account({
         {packPurchased === "1" && (
           <div className="note-card" style={{ marginTop: "1.5rem" }}>
             <p>Payment received — your class credits are ready to use.</p>
+          </div>
+        )}
+        {joined === "1" && (
+          <div className="note-card" style={{ marginTop: "1.5rem" }}>
+            <p>Welcome to the membership! Your first month&apos;s credits will appear here within a minute or so.</p>
+          </div>
+        )}
+        {membershipMsg === "cancelled" && (
+          <div className="note-card" style={{ marginTop: "1.5rem" }}>
+            <p>Your membership is set to end — details below. You can change your mind any time before then.</p>
+          </div>
+        )}
+        {membershipMsg === "kept" && (
+          <div className="note-card" style={{ marginTop: "1.5rem" }}>
+            <p>Great — your membership will carry on as normal.</p>
+          </div>
+        )}
+        {errorMsg && (
+          <div className="note-card" style={{ marginTop: "1.5rem" }}>
+            <p>{errorMsg}</p>
+          </div>
+        )}
+
+        {membership && (
+          <div className="note-card" style={{ marginTop: "1.5rem" }}>
+            <h3>Your {membership.plan_name} membership</h3>
+            <p>
+              £{(membership.price_pence / 100).toFixed(2)} a month for {membership.credits_per_month} class credit
+              {membership.credits_per_month === 1 ? "" : "s"}. Credits are used automatically when you book and
+              expire at the end of each month — they don&apos;t roll over.
+            </p>
+            {membership.status === "past_due" && (
+              <p style={{ color: "var(--orange)", marginTop: ".8rem" }}>
+                Your last payment didn&apos;t go through, so this month&apos;s credits haven&apos;t been added yet.
+                Please update your card below — we&apos;ll retry automatically.
+              </p>
+            )}
+            {membership.status === "pending" && (
+              <p style={{ marginTop: ".8rem" }}>We&apos;re just confirming your first payment.</p>
+            )}
+            {membership.status === "cancelling" ? (
+              <p style={{ marginTop: ".8rem" }}>
+                Ending{endsOn ? ` on ${ukDate(endsOn)}` : " soon"}
+                {monthsToGo > 0 && !membership.cancel_at
+                  ? `, after your ${membership.min_months}-month minimum term (${monthsToGo} more payment${monthsToGo === 1 ? "" : "s"})`
+                  : ""}
+                . No payments after that.
+              </p>
+            ) : (
+              membership.current_period_end &&
+              membership.status !== "pending" && (
+                <p style={{ marginTop: ".8rem" }}>Next payment and fresh credits on {ukDate(membership.current_period_end)}.</p>
+              )
+            )}
+            <div style={{ display: "flex", gap: ".8rem", flexWrap: "wrap", marginTop: "1rem" }}>
+              <form action={updateMyCardAction}>
+                <button type="submit" className="btn btn--ghost">
+                  Update card / receipts
+                </button>
+              </form>
+              {membership.status === "cancelling" ? (
+                <form action={undoCancelMyMembershipAction}>
+                  <button type="submit" className="btn btn--ghost">
+                    Keep my membership
+                  </button>
+                </form>
+              ) : (
+                <form action={cancelMyMembershipAction}>
+                  <ConfirmButton
+                    className="admin-link-btn"
+                    confirmText={
+                      monthsToGo > 0
+                        ? `Cancel your membership? It has a ${membership.min_months}-month minimum term, so it will end after ${monthsToGo} more monthly payment${monthsToGo === 1 ? "" : "s"}.`
+                        : "Cancel your membership? It will end when your current month finishes, and you can still use this month's credits until then."
+                    }
+                  >
+                    Cancel membership
+                  </ConfirmButton>
+                </form>
+              )}
+            </div>
           </div>
         )}
 
@@ -146,7 +254,11 @@ export default async function Account({
         <form action={deleteAccount} style={{ marginTop: "2.5rem" }}>
           <ConfirmButton
             className="admin-link-btn"
-            confirmText="Delete your account and all your data (bookings, health form, class credits)? This can't be undone."
+            confirmText={
+              membership
+                ? "Delete your account and all your data? This also cancels your membership straight away — no more payments, and any remaining credits are lost. This can't be undone."
+                : "Delete your account and all your data (bookings, health form, class credits)? This can't be undone."
+            }
           >
             Delete my account
           </ConfirmButton>

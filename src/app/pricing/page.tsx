@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Rule, Leaf } from "@/components/rule";
-import { createItemCheckoutAction } from "@/app/book/actions";
+import { createItemCheckoutAction, createMembershipCheckoutAction } from "@/app/book/actions";
+import { LIVE_STATUSES } from "@/lib/memberships";
 import { createClient } from "@/lib/supabase/server";
 import { bookingsAreOpen, BOOKINGS_OPEN_AT_LABEL } from "@/lib/booking-window";
 import { OFFER_COLUMNS, isBuyable, isOnSale, savingsPence, type Offer } from "@/lib/offers";
@@ -49,6 +50,30 @@ export default async function Pricing({
     (bought ?? []).forEach((b) => alreadyBought.add(b.pricing_item_id as string));
   }
   const usedUp = (o: Offer) => o.one_per_customer && alreadyBought.has(o.id);
+
+  const { data: planRows } = await supabase
+    .from("membership_plans")
+    .select("id, name, subtitle, price_pence, credits_per_month, min_months")
+    .eq("active", true)
+    .order("sort_order", { ascending: true })
+    .order("price_pence", { ascending: true });
+  const plans = planRows ?? [];
+  let isMember = false;
+  if (user && plans.length > 0) {
+    const { data: live } = await supabase
+      .from("memberships")
+      .select("id")
+      .eq("user_id", user.id)
+      .in("status", LIVE_STATUSES)
+      .limit(1)
+      .maybeSingle();
+    isMember = Boolean(live);
+  }
+
+  async function join(planId: string) {
+    "use server";
+    await createMembershipCheckoutAction(planId);
+  }
 
   async function buy(itemId: string) {
     "use server";
@@ -122,6 +147,44 @@ export default async function Pricing({
                 <span className="price-row__amt">{o.price_label}</span>
               </div>
             ))}
+          </div>
+        )}
+
+        {plans.length > 0 && (
+          <div className="bundles" id="memberships" data-reveal style={{ marginTop: "2rem" }}>
+            <h3>Memberships — a set number of classes every month</h3>
+            {plans.map((p) => (
+              <div className="bundle" key={p.id}>
+                <b>
+                  {p.name}
+                  <small>
+                    {" "}
+                    · {p.credits_per_month} class{p.credits_per_month === 1 ? "" : "es"} a month · £
+                    {(p.price_pence / 100 / p.credits_per_month).toFixed(2)} per class
+                  </small>
+                  {p.subtitle && <small style={{ display: "block" }}>{p.subtitle}</small>}
+                  <small style={{ display: "block", color: "var(--muted)" }}>
+                    Paid monthly from the day you join. Credits expire at the end of each month.
+                    {p.min_months > 0 ? ` ${p.min_months}-month minimum, then cancel any time.` : " Cancel any time."}
+                  </small>
+                </b>
+                <span>£{(p.price_pence / 100).toFixed(2)}/mo</span>
+              </div>
+            ))}
+            {open && isMember && (
+              <p style={{ marginTop: ".8rem", color: "var(--muted)", fontSize: ".9rem" }}>
+                You&apos;re a member — <Link href="/account" style={{ color: "var(--orange)" }}>manage your membership</Link>.
+              </p>
+            )}
+            {open &&
+              !isMember &&
+              plans.map((p) => (
+                <form action={join.bind(null, p.id)} key={p.id} style={{ marginTop: ".6rem" }}>
+                  <button type="submit" className="btn btn--primary">
+                    Join {p.name} <span className="btn__x">→</span>
+                  </button>
+                </form>
+              ))}
           </div>
         )}
 

@@ -8,10 +8,21 @@ import {
   takeBackCreditAction,
   confirmCustomerEmailAction,
   sendPasswordResetAction,
+  adminCancelMembershipAction,
+  adminUndoCancelMembershipAction,
 } from "@/app/admin/actions";
 import { ConfirmButton } from "@/components/confirm-button";
+import {
+  MEMBERSHIP_COLUMNS,
+  STATUS_LABEL,
+  expectedEnd,
+  monthsPaid,
+  ukDate,
+  type Membership,
+} from "@/lib/memberships";
 
 const CREDIT_SOURCE: Record<string, string> = {
+  membership: "Membership",
   admin_credit: "Added by you",
   refund_credit: "From a cancellation",
   welcome: "Welcome offer",
@@ -61,6 +72,17 @@ export default async function AdminCustomerDetail({
   ]);
   const activePacks = packs ?? [];
   const totalCredits = activePacks.reduce((sum, p) => sum + p.classes_remaining, 0);
+
+  const { data: membershipRow } = await admin
+    .from("memberships")
+    .select(MEMBERSHIP_COLUMNS)
+    .eq("user_id", id)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const membership = membershipRow as Membership | null;
+  const paidMonths = membership ? await monthsPaid(membership.id) : 0;
+  const membershipEnds = membership ? expectedEnd(membership, paidMonths) : null;
 
   if (!profile) notFound();
 
@@ -116,6 +138,22 @@ export default async function AdminCustomerDetail({
     const { error } = await sendPasswordResetAction(id);
     if (error) redirect(`/admin/customers/${id}?error=${encodeURIComponent(error)}`);
     redirect(`/admin/customers/${id}?saved=${encodeURIComponent("Password reset email sent.")}`);
+  }
+
+  async function cancelMembership(membershipId: string, ignoreMinimum: boolean, formData: FormData) {
+    "use server";
+    void formData;
+    const { error } = await adminCancelMembershipAction(membershipId, ignoreMinimum);
+    if (error) redirect(`/admin/customers/${id}?error=${encodeURIComponent(error)}`);
+    redirect(`/admin/customers/${id}?saved=${encodeURIComponent("Membership set to end.")}`);
+  }
+
+  async function keepMembership(membershipId: string, formData: FormData) {
+    "use server";
+    void formData;
+    const { error } = await adminUndoCancelMembershipAction(membershipId);
+    if (error) redirect(`/admin/customers/${id}?error=${encodeURIComponent(error)}`);
+    redirect(`/admin/customers/${id}?saved=${encodeURIComponent("Membership will carry on.")}`);
   }
 
   async function addCredits(formData: FormData) {
@@ -192,6 +230,66 @@ export default async function AdminCustomerDetail({
           </>
         )}
       </div>
+
+      {membership && (
+        <div className="admin-card" style={{ marginTop: "1.5rem" }}>
+          <h3>Membership</h3>
+          <p>
+            <strong>{membership.plan_name}</strong> · £{(membership.price_pence / 100).toFixed(2)}/month ·{" "}
+            {membership.credits_per_month} credits ·{" "}
+            <span style={membership.status === "past_due" ? { color: "var(--orange)" } : undefined}>
+              {STATUS_LABEL[membership.status]}
+            </span>
+          </p>
+          <p style={{ color: "var(--muted)", fontSize: ".9rem", marginTop: ".4rem" }}>
+            Joined {ukDate(membership.started_at)} · {paidMonths} payment{paidMonths === 1 ? "" : "s"} made
+            {membership.min_months > 0 ? ` · ${membership.min_months}-month minimum` : ""}
+            {membership.status === "cancelled"
+              ? ` · ended ${ukDate(membership.ended_at)}`
+              : membership.status === "cancelling"
+                ? membershipEnds
+                  ? ` · ends ${ukDate(membershipEnds)}`
+                  : ""
+                : membership.current_period_end
+                  ? ` · renews ${ukDate(membership.current_period_end)}`
+                  : ""}
+          </p>
+          {membership.status !== "cancelled" && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: ".8rem", marginTop: "1rem" }}>
+              {membership.status === "cancelling" ? (
+                <form action={keepMembership.bind(null, membership.id)}>
+                  <button type="submit" className="btn btn--ghost">
+                    Undo cancellation
+                  </button>
+                </form>
+              ) : (
+                <>
+                  {paidMonths < membership.min_months && (
+                    <form action={cancelMembership.bind(null, membership.id, false)}>
+                      <ConfirmButton
+                        className="btn btn--ghost"
+                        confirmText={`End this membership after the minimum term? ${membership.min_months - paidMonths} more payment(s) will be taken first.`}
+                      >
+                        Cancel after minimum term
+                      </ConfirmButton>
+                    </form>
+                  )}
+                  <form action={cancelMembership.bind(null, membership.id, true)}>
+                    <ConfirmButton
+                      className={paidMonths < membership.min_months ? "admin-link-btn" : "btn btn--ghost"}
+                      confirmText="End this membership when the current month finishes? No more payments will be taken."
+                    >
+                      {paidMonths < membership.min_months
+                        ? "End at the end of this month (waive minimum)"
+                        : "Cancel at the end of this month"}
+                    </ConfirmButton>
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="admin-card" style={{ marginTop: "1.5rem" }}>
         <h3>Class credits</h3>
