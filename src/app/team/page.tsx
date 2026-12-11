@@ -19,11 +19,6 @@ const TEAM = [
     bio: "Diane is the second owner at R&R. She has multiple other businesses in the local area, including Fizziofit and Gymfit. Diane started out in business over forty years ago and, while she won't be working at R&R directly, she will most definitely be featured in our social media posts with her funny antics and generally supporting the business!",
   },
   {
-    name: "Karen",
-    photo: "/assets/team/karen.jpg",
-    bio: "Karen has been in the fitness industry for over twenty years. She has a wealth of experience and knowledge and currently teaches Mat Pilates and a range of other exercise classes in the Ripley area, so you may have seen her before! As well as teaching over the years, Karen has run a personal training business and helped countless people achieve their fitness goals. Karen is full of energy and we can't wait for her to channel that into her classes at R&R!",
-  },
-  {
     name: "Adele",
     photo: "/assets/team/adele.jpg",
     imagePosition: "50% 20%",
